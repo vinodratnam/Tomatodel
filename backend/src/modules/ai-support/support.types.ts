@@ -75,10 +75,18 @@ export type SupportToolName =
   | 'get_order_timeline'
   | 'classify_delay';
 
+export type SupportFallbackReason =
+  | 'missing_api_key'
+  | 'timeout'
+  | 'rate_limited'
+  | 'api_error'
+  | 'invalid_response';
+
 export interface SupportAskResponse {
   answer: string;
   delay_classification: DelayClassification;
   tools_used: SupportToolName[];
   grounded_data: SupportGroundedData;
   source: 'groq' | 'fallback';
+  fallback_reason?: SupportFallbackReason;
 }

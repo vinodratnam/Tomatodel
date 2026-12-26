@@ -34,7 +34,7 @@ const envSchema = z.object({
   RIDER_HISTORY_BATCH_SIZE: z.coerce.number().int().positive().default(200),
 
   GROQ_API_KEY: z.string().optional(),
-  GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
+  GROQ_MODEL: z.string().default('openai/gpt-oss-20b'),
 
   ENABLE_EVAL_HOOK: booleanFromEnv,
   ENABLE_DEV_PAYMENT_SIM: booleanFromEnv,

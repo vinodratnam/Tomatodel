@@ -10,6 +10,7 @@ import {
 import {
   SupportAnswerIntent,
   SupportAskResponse,
+  SupportFallbackReason,
   SupportGroundedData,
 } from './support.types';
 
@@ -108,6 +109,8 @@ export async function askOrderSupport(
   const env = getEnv();
   const apiKey = env.GROQ_API_KEY?.trim();
 
+  let fallbackReason: SupportFallbackReason = 'missing_api_key';
+
   if (apiKey && apiKey.length > 0 && apiKey !== 'your_groq_api_key_here') {
     const groqResult = await runGroqSupportSession({
       apiKey,
@@ -116,7 +119,7 @@ export async function askOrderSupport(
       grounded,
     });
 
-    if (groqResult) {
+    if (groqResult.ok) {
       return {
         answer: buildDeterministicAnswer(
           groqResult.decision.intent,
@@ -132,6 +135,8 @@ export async function askOrderSupport(
         source: 'groq',
       };
     }
+
+    fallbackReason = groqResult.reason;
   }
 
   // Deterministic fallback when Groq is unconfigured, times out, fails, or fails validation.
@@ -142,5 +147,6 @@ export async function askOrderSupport(
     tools_used: [...ALLOWED_SUPPORT_TOOLS],
     grounded_data: grounded,
     source: 'fallback',
+    fallback_reason: fallbackReason,
   };
 }

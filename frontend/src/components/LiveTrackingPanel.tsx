@@ -12,6 +12,7 @@ import {
 import { LiveTrackingState } from '../hooks/useOrderTracking';
 import { OrderStatus } from '../types/order';
 import { formatCoordinates } from '../utils/format';
+import { InteractiveMap, isValidCoordinate, MapMarkerItem } from './map/InteractiveMap';
 import { Badge, Button, Card } from './ui';
 
 const LIFECYCLE_STEPS: { status: OrderStatus; label: string }[] = [
@@ -33,12 +34,16 @@ interface LiveTrackingPanelProps {
   tracking: LiveTrackingState;
   fallbackStatus: OrderStatus;
   onReconnect: () => void;
+  restaurantLocation?: { lat: number; lng: number; name?: string } | null;
+  dropoffLocation?: { lat: number; lng: number } | null;
 }
 
 export function LiveTrackingPanel({
   tracking,
   fallbackStatus,
   onReconnect,
+  restaurantLocation,
+  dropoffLocation,
 }: LiveTrackingPanelProps) {
   const activeStatus = tracking.status ?? fallbackStatus;
   const activeIndex = LIFECYCLE_STEPS.findIndex((step) => step.status === activeStatus);
@@ -212,6 +217,61 @@ export function LiveTrackingPanel({
           )}
         </div>
       </div>
+
+      {/* Live Interactive Map: Restaurant, Rider (SSE-updated), and Delivery Destination */}
+      {(() => {
+        const markers: MapMarkerItem[] = [];
+        if (restaurantLocation && isValidCoordinate(restaurantLocation.lat, restaurantLocation.lng)) {
+          markers.push({
+            id: 'tracking-restaurant',
+            kind: 'restaurant',
+            lat: restaurantLocation.lat,
+            lng: restaurantLocation.lng,
+            title: restaurantLocation.name ?? 'Restaurant',
+            subtitle: 'Pickup location',
+            detail: formatCoordinates(restaurantLocation.lat, restaurantLocation.lng),
+          });
+        }
+        if (tracking.rider && isValidCoordinate(tracking.rider.lat, tracking.rider.lng)) {
+          markers.push({
+            id: 'tracking-rider',
+            kind: 'rider',
+            lat: tracking.rider.lat,
+            lng: tracking.rider.lng,
+            title: 'Assigned Rider',
+            subtitle: isDelivered ? 'Delivered' : 'Live GPS position',
+            detail: [
+              formatCoordinates(tracking.rider.lat, tracking.rider.lng),
+              tracking.rider.speed !== undefined ? `${tracking.rider.speed.toFixed(1)} km/h` : null,
+              `Ping ${new Date(tracking.rider.lastSeenAt).toLocaleTimeString()}`,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          });
+        }
+        if (dropoffLocation && isValidCoordinate(dropoffLocation.lat, dropoffLocation.lng)) {
+          markers.push({
+            id: 'tracking-destination',
+            kind: 'destination',
+            lat: dropoffLocation.lat,
+            lng: dropoffLocation.lng,
+            title: 'Delivery Destination',
+            subtitle: 'Drop-off point',
+            detail: formatCoordinates(dropoffLocation.lat, dropoffLocation.lng),
+          });
+        }
+
+        return (
+          <InteractiveMap
+            markers={markers}
+            heightClassName="h-64 sm:h-80"
+            ariaLabel="Live order delivery tracking map"
+            emptyMessage="Waiting for valid restaurant, rider, or delivery coordinates."
+            showRouteLine
+            showLegend
+          />
+        );
+      })()}
 
       {tracking.lastEventId && (
         <p className="text-right font-mono text-[10px] text-ink-muted">

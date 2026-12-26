@@ -18,7 +18,9 @@ import { Button, Card, LoadingSpinner, PageHeader } from '../components/ui';
 import { useOrderTracking } from '../hooks/useOrderTracking';
 import { extractApiErrorMessage } from '../services/api';
 import { fetchOrderById, simulateDevPayment, updateOrderStatus } from '../services/orders';
+import { fetchRestaurantById } from '../services/restaurants';
 import { OrderResponse } from '../types/order';
+import { PublicRestaurant } from '../types/restaurant';
 import { formatCoordinates, formatCurrency } from '../utils/format';
 
 export function OrderDetailPage() {
@@ -27,6 +29,7 @@ export function OrderDetailPage() {
   const justPaid = Boolean((location.state as { justPaid?: boolean } | null)?.justPaid);
 
   const [order, setOrder] = useState<OrderResponse | null>(null);
+  const [restaurant, setRestaurant] = useState<PublicRestaurant | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -67,6 +70,21 @@ export function OrderDetailPage() {
   useEffect(() => {
     void loadOrder(false);
   }, [loadOrder]);
+
+  useEffect(() => {
+    if (!order?.restaurantId) return;
+    let cancelled = false;
+    fetchRestaurantById(order.restaurantId)
+      .then((data) => {
+        if (!cancelled) setRestaurant(data);
+      })
+      .catch(() => {
+        if (!cancelled) setRestaurant(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [order?.restaurantId]);
 
   const isTerminal = order?.status === 'DELIVERED' || order?.status === 'CANCELLED';
 
@@ -240,6 +258,12 @@ export function OrderDetailPage() {
         tracking={tracking}
         fallbackStatus={order.status}
         onReconnect={reconnect}
+        restaurantLocation={
+          restaurant
+            ? { lat: restaurant.lat, lng: restaurant.lng, name: restaurant.name }
+            : null
+        }
+        dropoffLocation={{ lat: order.dropoffLat, lng: order.dropoffLng }}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

@@ -1,5 +1,6 @@
 import { AlertCircle, Compass, Gauge, MapPin } from 'lucide-react';
 import { formatCoordinates } from '../../utils/format';
+import { InteractiveMap, isValidCoordinate, MapMarkerItem } from '../map/InteractiveMap';
 import { Card } from '../ui';
 
 interface LocationStatusProps {
@@ -37,21 +38,48 @@ export function LocationStatus({
       )}
 
       {lastCoords ? (
-        <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-ink-secondary">
-          <span className="font-mono text-sm font-bold text-ink-primary">
-            {formatCoordinates(lastCoords.lat, lastCoords.lng)}
-          </span>
-          {lastCoords.speed !== undefined && (
-            <span className="inline-flex items-center gap-1">
-              <Gauge className="h-3.5 w-3.5 text-brand-orange" />
-              {lastCoords.speed.toFixed(1)} km/h
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-ink-secondary">
+            <span className="font-mono text-sm font-bold text-ink-primary">
+              {formatCoordinates(lastCoords.lat, lastCoords.lng)}
             </span>
-          )}
-          {lastCoords.heading !== undefined && (
-            <span className="inline-flex items-center gap-1">
-              <Compass className="h-3.5 w-3.5 text-brand-purple" />
-              {Math.round(lastCoords.heading)}°
-            </span>
+            {lastCoords.speed !== undefined && (
+              <span className="inline-flex items-center gap-1">
+                <Gauge className="h-3.5 w-3.5 text-brand-orange" />
+                {lastCoords.speed.toFixed(1)} km/h
+              </span>
+            )}
+            {lastCoords.heading !== undefined && (
+              <span className="inline-flex items-center gap-1">
+                <Compass className="h-3.5 w-3.5 text-brand-purple" />
+                {Math.round(lastCoords.heading)}°
+              </span>
+            )}
+          </div>
+          {isValidCoordinate(lastCoords.lat, lastCoords.lng) && (
+            <InteractiveMap
+              ariaLabel="Rider live GPS map"
+              heightClassName="h-56 sm:h-64"
+              markers={
+                [
+                  {
+                    id: 'rider-self',
+                    kind: 'rider',
+                    lat: lastCoords.lat,
+                    lng: lastCoords.lng,
+                    title: 'Your current location',
+                    subtitle: isOnline ? 'Online · broadcasting every 5s' : 'Last known GPS reading',
+                    detail: [
+                      formatCoordinates(lastCoords.lat, lastCoords.lng),
+                      lastCoords.speed !== undefined ? `${lastCoords.speed.toFixed(1)} km/h` : null,
+                      lastUpdatedAt ? `Sent ${new Date(lastUpdatedAt).toLocaleTimeString()}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  },
+                ] satisfies MapMarkerItem[]
+              }
+            />
           )}
         </div>
       ) : (

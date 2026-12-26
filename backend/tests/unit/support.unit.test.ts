@@ -299,8 +299,10 @@ describe('AI Support Unit Tests', () => {
         grounded,
       });
 
-      expect(result).not.toBeNull();
-      expect(result!.toolsUsed).toEqual(['get_order_status']);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.toolsUsed).toEqual(['get_order_status']);
+      }
       // Verify the tool response sent back to Groq contained ONLY the authorized orderId.
       const secondCallBody = JSON.parse(mockFetch.mock.calls[1][1].body);
       const toolMsg = secondCallBody.messages.find(
@@ -309,11 +311,42 @@ describe('AI Support Unit Tests', () => {
       expect(JSON.parse(toolMsg.content).orderId).toBe(grounded.order.orderId);
     });
 
-    it('falls back cleanly on timeout, HTTP 429/500, malformed JSON, and numeric/ETA hallucinations', async () => {
+    it('parses markdown-fenced JSON responses from Groq cleanly', async () => {
+      const grounded = makeGrounded();
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: '```json\n{"intent":"eta","closing_note":"Thank you for waiting."}\n```',
+              },
+            },
+          ],
+        }),
+      }) as unknown as typeof fetch;
+
+      const result = await runGroqSupportSession({
+        apiKey: 'test-key',
+        model: 'llama-3.3-70b-versatile',
+        question: 'When will it arrive?',
+        grounded,
+      });
+
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.decision.intent).toBe('eta');
+        expect(result.decision.closing_note).toBe('Thank you for waiting.');
+      }
+    });
+
+    it('falls back cleanly with accurate reasons on timeout, HTTP 429/500, malformed JSON, and numeric/ETA hallucinations', async () => {
       const grounded = makeGrounded();
 
       // Timeout / abort error
-      global.fetch = jest.fn().mockRejectedValueOnce(new Error('AbortError')) as unknown as typeof fetch;
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      global.fetch = jest.fn().mockRejectedValueOnce(abortErr) as unknown as typeof fetch;
       expect(
         await runGroqSupportSession({
           apiKey: 'test-key',
@@ -321,10 +354,14 @@ describe('AI Support Unit Tests', () => {
           question: 'When?',
           grounded,
         })
-      ).toBeNull();
+      ).toEqual({ ok: false, reason: 'timeout' });
 
       // HTTP 429
-      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 429 }) as unknown as typeof fetch;
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => 'Rate limit exceeded',
+      }) as unknown as typeof fetch;
       expect(
         await runGroqSupportSession({
           apiKey: 'test-key',
@@ -332,10 +369,14 @@ describe('AI Support Unit Tests', () => {
           question: 'When?',
           grounded,
         })
-      ).toBeNull();
+      ).toEqual({ ok: false, reason: 'rate_limited' });
 
       // HTTP 500
-      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 500 }) as unknown as typeof fetch;
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        text: async () => 'Internal error',
+      }) as unknown as typeof fetch;
       expect(
         await runGroqSupportSession({
           apiKey: 'test-key',
@@ -343,7 +384,7 @@ describe('AI Support Unit Tests', () => {
           question: 'When?',
           grounded,
         })
-      ).toBeNull();
+      ).toEqual({ ok: false, reason: 'api_error' });
 
       // Malformed JSON
       global.fetch = jest.fn().mockResolvedValueOnce({
@@ -357,7 +398,7 @@ describe('AI Support Unit Tests', () => {
           question: 'When?',
           grounded,
         })
-      ).toBeNull();
+      ).toEqual({ ok: false, reason: 'invalid_response' });
 
       // Unsupported numeric/ETA claim inside closing_note rejected!
       global.fetch = jest.fn().mockResolvedValueOnce({
@@ -382,7 +423,7 @@ describe('AI Support Unit Tests', () => {
           question: 'When?',
           grounded,
         })
-      ).toBeNull();
+      ).toEqual({ ok: false, reason: 'invalid_response' });
 
       // Deterministic fallback answer never invents ETA when etaSeconds is null.
       const fallback = buildDeterministicAnswer('eta', grounded);

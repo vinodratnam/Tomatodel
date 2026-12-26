@@ -4,7 +4,11 @@ import {
   groqStructuredDecisionSchema,
 } from './support.schema';
 import { executeBoundSupportTool } from './support.tools';
-import { SupportGroundedData, SupportToolName } from './support.types';
+import {
+  SupportFallbackReason,
+  SupportGroundedData,
+  SupportToolName,
+} from './support.types';
 
 const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -85,13 +89,31 @@ function isSafeClosingNote(note: string | undefined): boolean {
   return !/\d/.test(note);
 }
 
+function extractJsonObject(raw: string): unknown {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Handle models that wrap JSON inside ```json ... ``` markdown fences.
+    const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fenced?.[1]) {
+      return JSON.parse(fenced[1].trim());
+    }
+    throw new Error('Model response did not contain valid JSON');
+  }
+}
+
+export type GroqSessionResult =
+  | { ok: true; decision: GroqStructuredDecision; toolsUsed: SupportToolName[] }
+  | { ok: false; reason: SupportFallbackReason };
+
 export async function runGroqSupportSession(params: {
   apiKey: string;
   model: string;
   question: string;
   grounded: SupportGroundedData;
   timeoutMs?: number;
-}): Promise<{ decision: GroqStructuredDecision; toolsUsed: SupportToolName[] } | null> {
+}): Promise<GroqSessionResult> {
   const { apiKey, model, question, grounded } = params;
   const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const toolsUsed = new Set<SupportToolName>();
@@ -123,15 +145,28 @@ export async function runGroqSupportSession(params: {
         signal: controller.signal,
       });
     } catch (err) {
-      logger.warn({ err, round }, 'Groq API request failed or timed out; using deterministic fallback');
-      return null;
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      logger.warn({ err, round, isTimeout }, 'Groq API request failed or timed out; using deterministic fallback');
+      return { ok: false, reason: isTimeout ? 'timeout' : 'api_error' };
     } finally {
       clearTimeout(timer);
     }
 
     if (!response.ok) {
-      logger.warn({ status: response.status, round }, 'Groq API returned non-2xx; using deterministic fallback');
-      return null;
+      let bodyPreview = '';
+      try {
+        bodyPreview = (await response.text()).slice(0, 300);
+      } catch {
+        // ignore unreadable error body
+      }
+      logger.warn(
+        { status: response.status, round, bodyPreview },
+        'Groq API returned non-2xx; using deterministic fallback'
+      );
+      return {
+        ok: false,
+        reason: response.status === 429 ? 'rate_limited' : 'api_error',
+      };
     }
 
     let payload: GroqChatResponse;
@@ -139,12 +174,12 @@ export async function runGroqSupportSession(params: {
       payload = (await response.json()) as GroqChatResponse;
     } catch (err) {
       logger.warn({ err, round }, 'Groq API returned invalid JSON; using deterministic fallback');
-      return null;
+      return { ok: false, reason: 'invalid_response' };
     }
 
     const assistantMsg = payload?.choices?.[0]?.message;
     if (!assistantMsg) {
-      return null;
+      return { ok: false, reason: 'invalid_response' };
     }
 
     const toolCalls = assistantMsg.tool_calls;
@@ -179,29 +214,30 @@ export async function runGroqSupportSession(params: {
     }
 
     if (typeof assistantMsg.content !== 'string' || assistantMsg.content.trim().length === 0) {
-      return null;
+      return { ok: false, reason: 'invalid_response' };
     }
 
     let rawDecision: unknown;
     try {
-      rawDecision = JSON.parse(assistantMsg.content);
+      rawDecision = extractJsonObject(assistantMsg.content);
     } catch {
       logger.warn('Groq final message was not valid JSON; using deterministic fallback');
-      return null;
+      return { ok: false, reason: 'invalid_response' };
     }
 
     const parsed = groqStructuredDecisionSchema.safeParse(rawDecision);
     if (!parsed.success || !isSafeClosingNote(parsed.data.closing_note)) {
       logger.warn('Groq structured response failed validation; using deterministic fallback');
-      return null;
+      return { ok: false, reason: 'invalid_response' };
     }
 
     return {
+      ok: true,
       decision: parsed.data,
       toolsUsed: Array.from(toolsUsed),
     };
   }
 
   logger.warn('Groq exceeded max tool-calling rounds; using deterministic fallback');
-  return null;
+  return { ok: false, reason: 'invalid_response' };
 }

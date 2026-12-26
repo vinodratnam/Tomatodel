@@ -19,8 +19,16 @@ import { extractApiErrorMessage } from '../services/api';
 import { fetchOrders } from '../services/orders';
 import { askOrderSupport } from '../services/support';
 import { OrderResponse } from '../types/order';
-import { SupportChatMessage } from '../types/support';
+import { SupportChatMessage, SupportFallbackReason } from '../types/support';
 import { formatCurrency } from '../utils/format';
+
+const FALLBACK_REASON_LABEL: Record<SupportFallbackReason, string> = {
+  missing_api_key: 'GROQ_API_KEY is not configured on the backend; using live DB rules.',
+  timeout: 'AI service timed out; answered directly from live DB records.',
+  rate_limited: 'AI provider rate limit hit; answered directly from live DB records.',
+  api_error: 'AI provider temporarily unavailable; answered directly from live DB records.',
+  invalid_response: 'AI response did not pass safety validation; used verified DB reply.',
+};
 
 const SESSION_STORAGE_KEY = 'tomato_support_chat_v1';
 const MAX_QUESTION_LENGTH = 500;
@@ -148,6 +156,7 @@ export function SupportPage() {
         timestamp: new Date().toISOString(),
         orderId: selectedOrderId,
         source: response.source,
+        fallbackReason: response.fallback_reason,
         delayClassification: response.delay_classification,
         toolsUsed: response.tools_used,
       };
@@ -364,12 +373,19 @@ export function SupportPage() {
                         <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
 
                         {!isUser && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <Badge variant={msg.source === 'groq' ? 'purple' : 'slate'}>
-                              {msg.source === 'groq' ? 'Groq AI' : 'Deterministic reply'}
-                            </Badge>
-                            {msg.delayClassification && (
-                              <Badge variant="sky">{msg.delayClassification}</Badge>
+                          <div className="space-y-1 pt-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={msg.source === 'groq' ? 'purple' : 'slate'}>
+                                {msg.source === 'groq' ? 'Groq AI' : 'Deterministic reply'}
+                              </Badge>
+                              {msg.delayClassification && (
+                                <Badge variant="sky">{msg.delayClassification}</Badge>
+                              )}
+                            </div>
+                            {msg.source === 'fallback' && msg.fallbackReason && (
+                              <p className="text-[11px] font-medium text-ink-muted">
+                                {FALLBACK_REASON_LABEL[msg.fallbackReason]}
+                              </p>
                             )}
                           </div>
                         )}

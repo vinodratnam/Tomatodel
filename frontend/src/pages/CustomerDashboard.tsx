@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   LocateFixed,
+  Map as MapIcon,
   MapPin,
   Plus,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { InteractiveMap, isValidCoordinate, MapMarkerItem } from '../components/map/InteractiveMap';
 import { SwitchRestaurantModal } from '../components/SwitchRestaurantModal';
 import { Badge, Button, Card, EmptyState, Input } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
@@ -141,6 +143,7 @@ export function CustomerDashboard() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [showMap, setShowMap] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PopularDish | null>(null);
@@ -488,6 +491,14 @@ export function CustomerDashboard() {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant={showMap ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setShowMap((v) => !v)}
+              leftIcon={<MapIcon className="h-3.5 w-3.5" />}
+            >
+              {showMap ? 'Hide map' : 'Show map'}
+            </Button>
             {hasActiveFilters && (
               <Button
                 variant="ghost"
@@ -585,6 +596,41 @@ export function CustomerDashboard() {
             </div>
           )}
         </div>
+
+        {/* Interactive Map View of Filtered Restaurants */}
+        {showMap && !loading && !error && (
+          <Card className="p-3 sm:p-4">
+            <InteractiveMap
+              ariaLabel="Hyderabad restaurants map"
+              heightClassName="h-64 sm:h-80"
+              emptyMessage="No restaurants with valid coordinates match your current filters."
+              markers={
+                filteredRestaurants
+                  .filter((r) => isValidCoordinate(r.lat, r.lng))
+                  .map(
+                    (restaurant): MapMarkerItem => ({
+                      id: restaurant.id,
+                      kind: 'restaurant',
+                      lat: restaurant.lat,
+                      lng: restaurant.lng,
+                      title: restaurant.name,
+                      subtitle: restaurant.cuisine ?? undefined,
+                      detail: [
+                        restaurant.area ?? formatCoordinates(restaurant.lat, restaurant.lng),
+                        restaurant.distanceKm !== undefined
+                          ? `~${restaurant.distanceKm.toFixed(1)} km away`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                      actionLabel: 'View menu →',
+                      actionHref: restaurantPath(restaurant.id),
+                    })
+                  )
+              }
+            />
+          </Card>
+        )}
 
         {loading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
