@@ -1,0 +1,331 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum DispatchStatus {
+  IDLE
+  SEARCHING
+  OFFERED
+  ASSIGNED
+  UNASSIGNED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REJECTED
+  CANCELLED
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer            Customer?
+  restaurant          Restaurant?
+  rider               Rider?
+  statusChanges       OrderStatusHistory[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Customer {
+  id     String  @id @default(uuid()) @db.Uuid
+  userId String  @unique @map("user_id") @db.Uuid
+  name   String
+  phone  String?
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@map("customers")
+}
+
+model Restaurant {
+  id            String  @id @default(uuid()) @db.Uuid
+  userId        String  @unique @map("user_id") @db.Uuid
+  name          String
+  lat           Float
+  lng           Float
+  area          String?
+  cuisine       String?
+  coverImageUrl String? @map("cover_image_url")
+  logoImageUrl  String? @map("logo_image_url")
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  menuItems MenuItem[]
+
+  @@index([area])
+  @@index([cuisine])
+  @@map("restaurants")
+}
+
+model MenuItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  restaurantId String   @map("restaurant_id") @db.Uuid
+  name         String
+  description  String?
+  price        Decimal  @db.Decimal(10, 2)
+  imageUrl     String?  @map("image_url")
+  isAvailable  Boolean  @default(true) @map("is_available")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([restaurantId, isAvailable])
+  @@map("menu_items")
+}
+
+model Rider {
+  id                     String   @id @default(uuid()) @db.Uuid
+  userId                 String   @unique @map("user_id") @db.Uuid
+  name                   String
+  capacity               Int
+  // Pending offer reservations only (converted to activeAssignmentsCount atomically on accept).
+  reservedCount          Int      @default(0) @map("reserved_count")
+  // Accepted, not-yet-delivered assignments only.
+  activeAssignmentsCount Int      @default(0) @map("active_assignments_count")
+  isActive               Boolean  @default(true) @map("is_active")
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedOrders  Order[]                @relation("AssignedRiderOrders")
+  offers          DispatchOffer[]
+  assignments     OrderAssignment[]
+  locationHistory RiderLocationHistory[]
+
+  @@index([isActive])
+  @@map("riders")
+}
+
+model Order {
+  id                  String         @id @default(uuid()) @db.Uuid
+  customerId          String         @map("customer_id") @db.Uuid
+  restaurantId        String         @map("restaurant_id") @db.Uuid
+  assignedRiderId     String?        @map("assigned_rider_id") @db.Uuid
+  status              OrderStatus    @default(PLACED)
+  dispatchStatus        DispatchStatus @default(IDLE) @map("dispatch_status")
+  dispatchAttempts      Int            @default(0) @map("dispatch_attempts")
+  dispatchSearchRetries Int            @default(0) @map("dispatch_search_retries")
+  paymentStatus       PaymentStatus  @default(PENDING) @map("payment_status")
+  total               Decimal        @db.Decimal(10, 2)
+  dropoffLat          Float          @map("dropoff_lat")
+  dropoffLng          Float          @map("dropoff_lng")
+  idempotencyKey      String         @map("idempotency_key")
+  requestHash         String         @map("request_hash")
+  estimatedDeliveryAt DateTime?      @map("estimated_delivery_at") @db.Timestamptz(6)
+  placedAt            DateTime       @default(now()) @map("placed_at") @db.Timestamptz(6)
+  acceptedAt          DateTime?      @map("accepted_at") @db.Timestamptz(6)
+  readyAt             DateTime?      @map("ready_at") @db.Timestamptz(6)
+  pickedUpAt          DateTime?      @map("picked_up_at") @db.Timestamptz(6)
+  deliveredAt         DateTime?      @map("delivered_at") @db.Timestamptz(6)
+  cancelledAt         DateTime?      @map("cancelled_at") @db.Timestamptz(6)
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer      Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  restaurant    Restaurant            @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  assignedRider Rider?                @relation("AssignedRiderOrders", fields: [assignedRiderId], references: [id], onDelete: SetNull)
+  statusHistory OrderStatusHistory[]
+  payment       Payment?
+  webhookEvents PaymentWebhookEvent[]
+  offers        DispatchOffer[]
+  assignments   OrderAssignment[]
+  items         OrderItem[]
+
+  @@unique([customerId, idempotencyKey], name: "customer_idempotency_key")
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([restaurantId, status])
+  @@index([assignedRiderId, status])
+  @@index([status, dispatchStatus])
+  @@map("orders")
+}
+
+model OrderItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  orderId    String   @map("order_id") @db.Uuid
+  menuItemId String?  @map("menu_item_id") @db.Uuid
+  itemName   String   @map("item_name")
+  unitPrice  Decimal  @map("unit_price") @db.Decimal(10, 2)
+  quantity   Int
+  lineTotal  Decimal  @map("line_total") @db.Decimal(10, 2)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order    Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id         String       @id @default(uuid()) @db.Uuid
+  orderId    String       @map("order_id") @db.Uuid
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  actorId    String?      @map("actor_id") @db.Uuid
+  actorRole  String?      @map("actor_role")
+  reason     String?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt(sort: Asc)])
+  @@map("order_status_history")
+}
+
+model Payment {
+  id              String        @id @default(uuid()) @db.Uuid
+  orderId         String        @unique @map("order_id") @db.Uuid
+  amount          Decimal       @db.Decimal(10, 2)
+  status          PaymentStatus @default(PENDING)
+  providerEventId String?       @unique @map("provider_event_id")
+  paidAt          DateTime?     @map("paid_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id                 String   @id @default(uuid()) @db.Uuid
+  eventId            String   @unique @map("event_id")
+  orderId            String?  @map("order_id") @db.Uuid
+  eventType          String   @map("event_type")
+  signatureTimestamp BigInt   @map("signature_timestamp")
+  payloadHash        String   @map("payload_hash")
+  processedAt        DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@map("payment_webhook_events")
+}
+
+model DispatchOffer {
+  id            String      @id @default(uuid()) @db.Uuid
+  orderId       String      @map("order_id") @db.Uuid
+  riderId       String      @map("rider_id") @db.Uuid
+  attemptNumber Int         @map("attempt_number")
+  status        OfferStatus @default(PENDING)
+  expiresAt     DateTime    @map("expires_at") @db.Timestamptz(6)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  respondedAt   DateTime?   @map("responded_at") @db.Timestamptz(6)
+
+  order      Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider      Rider            @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  assignment OrderAssignment?
+
+  // Guarantees a rider is never offered the same order twice (also serves as retry exclusion list).
+  @@unique([orderId, riderId], name: "order_rider_offer_unique")
+  @@index([riderId, status, expiresAt])
+  @@index([status, expiresAt])
+  @@map("dispatch_offers")
+}
+
+model OrderAssignment {
+  id         String    @id @default(uuid()) @db.Uuid
+  orderId    String    @map("order_id") @db.Uuid
+  riderId    String    @map("rider_id") @db.Uuid
+  offerId    String    @unique @map("offer_id") @db.Uuid
+  active     Boolean   @default(true)
+  assignedAt DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  releasedAt DateTime? @map("released_at") @db.Timestamptz(6)
+
+  order Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider Rider         @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  offer DispatchOffer @relation(fields: [offerId], references: [id], onDelete: Restrict)
+
+  @@index([riderId, active])
+  @@map("order_assignments")
+}
+
+model RiderLocationHistory {
+  id         BigInt   @id @default(autoincrement())
+  sampleId   String?  @unique @map("sample_id")
+  riderId    String   @map("rider_id") @db.Uuid
+  lat        Float
+  lng        Float
+  recordedAt DateTime @map("recorded_at") @db.Timestamptz(6)
+
+  rider Rider @relation(fields: [riderId], references: [id], onDelete: Cascade)
+
+  @@index([riderId, recordedAt(sort: Desc)])
+  @@map("rider_location_history")
+}
+
+model OutboxEvent {
+  id          String       @id @default(uuid()) @db.Uuid
+  eventType   String       @map("event_type")
+  aggregateId String       @map("aggregate_id") @db.Uuid
+  payload     Json
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  lastError   String?      @map("last_error")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt DateTime?    @map("processed_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt(sort: Asc)])
+  @@index([aggregateId])
+  @@map("outbox_events")
+}
