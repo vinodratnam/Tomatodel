@@ -39,6 +39,7 @@ const envSchema = z.object({
   ENABLE_EVAL_HOOK: booleanFromEnv,
   ENABLE_DEV_PAYMENT_SIM: booleanFromEnv,
   ENABLE_DEV_PASSWORD_RESET_PREVIEW: booleanFromEnv,
+  RUN_WORKER_IN_API: booleanFromEnv,
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
 }).superRefine((data, ctx) => {

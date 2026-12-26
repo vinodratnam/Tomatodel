@@ -5,6 +5,7 @@ import { logger } from './infra/logger';
 import { closeQueues } from './infra/queues';
 import { checkRedisConnection, disconnectRedis } from './infra/redis';
 import { closeTrackingBroker } from './modules/tracking/tracking.broker';
+import { startWorkerRuntime, WorkerRuntimeHandle } from './worker';
 
 async function bootstrap(): Promise<void> {
   const env = getEnv();
@@ -16,22 +17,39 @@ async function bootstrap(): Promise<void> {
   logger.info('Redis connection established');
 
   const app = createApp();
+  let workerRuntime: WorkerRuntimeHandle | null = null;
+
+  if (env.RUN_WORKER_IN_API) {
+    workerRuntime = await startWorkerRuntime();
+    logger.info('In-process worker runtime enabled (RUN_WORKER_IN_API=true)');
+  }
+
   const server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, 'Tomato API server listening');
+    logger.info(
+      { port: env.PORT, env: env.NODE_ENV, workerInApi: env.RUN_WORKER_IN_API },
+      'Tomato API server listening'
+    );
   });
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.info({ signal }, 'Shutting down API server gracefully');
-    server.close(async () => {
-      await Promise.allSettled([
-        closeTrackingBroker(),
-        closeQueues(),
-        disconnectRedis(),
-        disconnectDatabase(),
-      ]);
-      logger.info('API server shutdown complete');
-      process.exit(0);
+
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
     });
+
+    await Promise.allSettled([
+      workerRuntime ? workerRuntime.close() : Promise.resolve(),
+      closeTrackingBroker(),
+      closeQueues(),
+      disconnectRedis(),
+      disconnectDatabase(),
+    ]);
+    logger.info('API server shutdown complete');
+    process.exit(0);
   };
 
   process.on('SIGINT', () => void shutdown('SIGINT'));

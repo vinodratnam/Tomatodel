@@ -231,14 +231,17 @@ Latest verified results (`riders: 100`, `orders: 300`, `restaurants: 10`, `rider
 
 The backend runs on **Render** ([`render.yaml`](render.yaml) + [`backend/Dockerfile`](backend/Dockerfile)), and the React + Vite frontend runs on **Vercel** ([`frontend/vercel.json`](frontend/vercel.json)).
 
-### Render Backend Services (4 services)
+### Render Backend Services (3 free-tier services)
 
 | Service | Type | Root | Start / Notes |
 |---|---|---|---|
-| `tomato-postgres` | PostgreSQL 16 | — | Managed database |
-| `tomato-redis` | Key Value (Redis, `maxmemoryPolicy: noeviction`) | — | Required for BullMQ |
-| `tomato-api` | Web Service (Node) | `backend` | `preDeployCommand: npx prisma migrate deploy`, `startCommand: npm run start:api`, health check `/health` |
-| `tomato-worker` | Background Worker (Node, **1 instance**) | `backend` | `startCommand: npm run start:worker` |
+| `tomato-postgres` | PostgreSQL 16 (`free`) | — | Managed database |
+| `tomato-redis` | Key Value (Redis, `free`, `maxmemoryPolicy: noeviction`) | — | Required for BullMQ |
+| `tomato-api` | Web Service (Node, `free`) | `backend` | `startCommand: npm run prisma:migrate:deploy && npm run start:combined`, `RUN_WORKER_IN_API=true`, health check `/health` |
+
+> **Single-service free-tier mode:** Setting `RUN_WORKER_IN_API=true` (or running `npm run start:combined`) runs the Express API and the reusable `startWorkerRuntime()` (outbox relay, location history flush, BullMQ dispatch/expiry workers, and expiry sweep) inside one Node.js process so no paid Render Background Worker is required. Local `npm run dev:api` / `npm run dev:worker` and production `npm run start:api` / `npm run start:worker` remain unchanged for multi-process operation.
+>
+> **Free-tier limitations:** Render's free web service sleeps after ~15 minutes of inactivity (pausing timers/jobs until the next request wakes it), free Redis is ephemeral on restart (~25 MB; active order sets rebuild via `reconcileActiveOrderSets()`), and free PostgreSQL expires after 30 days.
 
 ### Vercel Frontend Configuration
 

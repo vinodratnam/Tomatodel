@@ -18,18 +18,21 @@ services:
     ipAllowList: []
     maxmemoryPolicy: noeviction
 
-  # Backend API Web Service (Express + SSE + Swagger)
+  # Backend API + In-Process Background Worker (Single Free-Tier Web Service)
+  # Runs migrations, Express API, SSE, Swagger, outbox relay, BullMQ workers, and expiry sweep.
   - type: web
     name: tomato-api
     runtime: node
     rootDir: backend
     plan: free
     buildCommand: npm ci && npx prisma generate && npm run build
-    startCommand: npm run prisma:migrate:deploy && npm run start:api
+    startCommand: npm run prisma:migrate:deploy && npm run start:combined
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: RUN_WORKER_IN_API
+        value: "true"
       - key: LOG_LEVEL
         value: info
       - key: DATABASE_URL
@@ -55,62 +58,6 @@ services:
         sync: false
       - key: PASSWORD_RESET_TOKEN_TTL_MINUTES
         value: "30"
-      - key: ENABLE_EVAL_HOOK
-        value: "false"
-      - key: ENABLE_DEV_PAYMENT_SIM
-        value: "false"
-      - key: ENABLE_DEV_PASSWORD_RESET_PREVIEW
-        value: "false"
-      - key: DISPATCH_OFFER_TTL_SECONDS
-        value: "30"
-      - key: DISPATCH_SEARCH_RADIUS_KM
-        value: "5"
-      - key: DISPATCH_MAX_ATTEMPTS
-        value: "5"
-      - key: DISPATCH_RETRY_BACKOFF_MS
-        value: "5000"
-      - key: RIDER_LOCATION_TTL_SECONDS
-        value: "60"
-      - key: RIDER_HISTORY_FLUSH_INTERVAL_MS
-        value: "15000"
-      - key: RIDER_HISTORY_BATCH_SIZE
-        value: "200"
-      - key: GROQ_API_KEY
-        sync: false
-      - key: GROQ_MODEL
-        value: llama-3.3-70b-versatile
-
-  # Backend Background Worker (single instance: outbox relay, dispatch, expiry, location history)
-  - type: worker
-    name: tomato-worker
-    runtime: node
-    rootDir: backend
-    plan: starter
-    numInstances: 1
-    buildCommand: npm ci && npx prisma generate && npm run build
-    startCommand: npm run prisma:migrate:deploy && npm run start:worker
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: LOG_LEVEL
-        value: info
-      - key: DATABASE_URL
-        fromDatabase:
-          name: tomato-postgres
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: tomato-redis
-          property: connectionString
-      - key: JWT_SECRET
-        sync: false
-      - key: PAYMENT_WEBHOOK_SECRET
-        sync: false
-      - key: CORS_ORIGIN
-        sync: false
-      - key: FRONTEND_URL
-        sync: false
       - key: ENABLE_EVAL_HOOK
         value: "false"
       - key: ENABLE_DEV_PAYMENT_SIM
